@@ -1,6 +1,13 @@
 #ifndef TESTAROS_H
 #define TESTAROS_H
 
+#if defined(__GNUC__) || defined(__clang__)
+#  define TR_PRINTF(fmt_index, arg_index) \
+       __attribute__((format(printf, fmt_index, arg_index)))
+#else
+#  define TR_PRINTF(fmt_index, arg_index)
+#endif
+
 #include <stdbool.h>
 
 typedef enum { TR_OK = 0, TR_FAIL, TR_SKIP, TR_ERROR } TrResult;
@@ -13,11 +20,12 @@ typedef struct {
     unsigned int passed;
     unsigned int failed;
     unsigned int skipped;
+    unsigned int errored;
 } TrReport;
 
 typedef struct {
     TrReport report;
-    TrResult pending_result;
+    // TrResult pending_result;
     const char* current_test;
 } TrRunner;
 
@@ -40,10 +48,9 @@ int tr_run_suites(const TrSuite* suite, int argc, char** argv);
 void tr_runner_init(TrRunner* runner);
 
 void tr_count_result(TrReport* report, TrResult result);
-void tr_report_print(const TrReport* report);
 int tr_report_status(const TrReport* report); /* 0 = ok, 1 = hubo fallos */
 
-void tr_fail_at(const char* file, int line, const char* fmt, ...);
+TR_PRINTF(3, 4) void tr_fail_at(const char* file, int line, const char* fmt, ...);
 void tr_skip_at(const char* file, int line, const char* reason);
 
 #define SKIP_TEST()                                       \
@@ -70,15 +77,26 @@ void tr_skip_at(const char* file, int line, const char* reason);
         }                                                                    \
     } while (0)
 
-#define ASSERT_EQ_INT(tr_expected, tr_actual)                                 \
-    do {                                                                      \
-        int exp = (tr_expected);                                              \
-        int act = (tr_actual);                                                \
-        if (exp != act) {                                                     \
+#define ASSERT_GT_FLOAT(tr_greater, tr_reference)                           \
+    do {                                                                    \
+        float exp = (tr_greater);                                           \
+        float act = (tr_reference);                                         \
+        if (exp <= act) {                                                   \
+            tr_fail_at(__FILE__, __LINE__, "Se esperaba que %f > %f", \
+                       exp, act);                                           \
+            return TR_FAIL;                                                 \
+        }                                                                   \
+    } while (0)
+
+#define ASSERT_EQ_INT(tr_expected, tr_actual)                               \
+    do {                                                                    \
+        int exp = (tr_expected);                                            \
+        int act = (tr_actual);                                              \
+        if (exp != act) {                                                   \
             tr_fail_at(__FILE__, __LINE__, "Se esperaba %d y se obtuvo %d", \
-                       exp, act);                                             \
-            return TR_FAIL;                                                   \
-        }                                                                     \
+                       exp, act);                                           \
+            return TR_FAIL;                                                 \
+        }                                                                   \
     } while (0)
 
 #endif  // TESTAROS_H
