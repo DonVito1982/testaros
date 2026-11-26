@@ -112,19 +112,29 @@ static bool is_name_valid(char* destination, const char* prefix,
     return (j < cap);
 }
 
+static void filter_single_test(const TrTest* test, char* prefix,
+        const char* filter, bool* valid_name, bool* passed_filter) {
+    char* full_name = malloc(strlen(prefix) + strlen(test->name) + 2);
+    if (full_name != NULL) {
+        strcpy(full_name, prefix);
+        strcat(full_name, test->name);
+        *valid_name = true;
+    } else {
+        *valid_name = false;
+    }
+    *passed_filter = (*valid_name && (filter == NULL || strstr(full_name, filter) != NULL));
+    free(full_name);
+}
+
 static void tr_run_test(TrRunner* runner, const TrTest* test, char* prefix,
                         const char* filter) {
-    char compound_prefix[MAX_NAME_LENGTH];
-    bool valid =
-        is_name_valid(compound_prefix, prefix, test->name, MAX_NAME_LENGTH, "%s%s");
-    if (!valid) {
-        fprintf(stderr, "Testaros. nombre muy largo: %s%s\n", prefix,
-                test->name);
+    bool valid_name, passed_filter;
+    filter_single_test(test, prefix, filter, &valid_name, &passed_filter);
+    if (!valid_name) {
         tr_count_result(&(runner->report), TR_ERROR);
         return;
     }
-    if (filter == NULL ||
-        strstr(compound_prefix, filter) != NULL) {
+    if (passed_filter) {
         TrResult result;
 
         tr_current = runner;
@@ -147,18 +157,11 @@ static void tr_run_test(TrRunner* runner, const TrTest* test, char* prefix,
 
 static bool display_test(const TrTest* test, char* prefix,
                          const char* filter) {
-    char compound_prefix[MAX_NAME_LENGTH];
-    bool valid =
-        is_name_valid(compound_prefix, prefix, test->name, MAX_NAME_LENGTH, "%s%s");
-    if (!valid) {
-        fprintf(stderr, "Testaros. nombre muy largo: %s%s\n", prefix,
-                test->name);
-        return false;
-    }
-    if (filter == NULL ||
-        strstr(compound_prefix, filter) != NULL) {
-        printf("%s\n", compound_prefix);
-    }
+    bool valid_name, passed_filter;
+    filter_single_test(test, prefix, filter, &valid_name, &passed_filter);
+    if (!valid_name) return false;
+    if (passed_filter) printf("%s%s\n", prefix, test->name);
+
     return true;
 }
 
