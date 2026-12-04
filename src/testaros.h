@@ -23,6 +23,11 @@ typedef struct {
     unsigned int errored;
 } TrReport;
 
+typedef enum {
+    TR_TEST_OPTION_NONE = 0,
+    TR_TEST_OPTION_SKIP = 1u << 0 /* saltar sin ejecutar la prueba ni sus fixtures */
+} TrTestOptions;
+
 typedef struct {
     TrReport report;
     // TrResult pending_result;
@@ -34,6 +39,7 @@ typedef struct {
     TrTestFunc test;
     TrFixtureFunc setup;
     TrFixtureFunc teardown;
+    TrTestOptions  options;
 } TrTest;
 
 typedef struct TrSuite {
@@ -51,13 +57,6 @@ void tr_count_result(TrReport* report, TrResult result);
 int tr_report_status(const TrReport* report); /* 0 = ok, 1 = hubo fallos */
 
 TR_PRINTF(3, 4) void tr_fail_at(const char* file, int line, const char* fmt, ...);
-void tr_skip_at(const char* file, int line, const char* reason);
-
-#define SKIP_TEST()                                       \
-    do {                                                  \
-        tr_skip_at(__FILE__, __LINE__, "prueba saltada"); \
-        return TR_SKIP;                                   \
-    } while (0)
 
 #define ASSERT_TRUE(expression)                                             \
     do {                                                                    \

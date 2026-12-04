@@ -12,13 +12,21 @@
 #define MAX_NAME_LENGTH 256
 
 #if defined(_WIN32)
-#  include <io.h>
-#  include <stdio.h>
-#  define TR_ISATTY_STDOUT() (_isatty(_fileno(stdout)) != 0)
+#include <io.h>
+#include <stdio.h>
+#define TR_ISATTY_STDOUT() (_isatty(_fileno(stdout)) != 0)
 #else
-#  include <unistd.h>
-#  define TR_ISATTY_STDOUT() (isatty(STDOUT_FILENO) != 0)
+#include <unistd.h>
+#define TR_ISATTY_STDOUT() (isatty(STDOUT_FILENO) != 0)
 #endif
+
+typedef enum {
+    NAME_OK = 0,
+    NAME_TOO_LONG,
+    VOID_PREFIX,
+    VOID_NAME,
+    COPY_ERROR
+} TrNameValidity;
 
 static bool use_color(void) {
     bool result = true;
@@ -28,21 +36,13 @@ static bool use_color(void) {
     return result;
 }
 
-static inline char* set_red(void) {
-    return use_color() ? "\033[1;31m" : "";
-}
+static inline char* set_red(void) { return use_color() ? "\033[1;31m" : ""; }
 
-static inline char* set_yellow(void) {
-    return use_color() ? "\033[1;33m" : "";
-}
+static inline char* set_yellow(void) { return use_color() ? "\033[1;33m" : ""; }
 
-static inline char* set_green(void) {
-    return use_color() ? "\033[1;32m" : "";
-}
+static inline char* set_green(void) { return use_color() ? "\033[1;32m" : ""; }
 
-static inline char* reset_color(void) {
-    return use_color() ? "\033[0m" : "";
-}
+static inline char* reset_color(void) { return use_color() ? "\033[0m" : ""; }
 
 static TR_THREAD_LOCAL TrRunner* tr_current;
 // static TrReport tr_report = {0, 0, 0, 0, 0};
@@ -51,10 +51,6 @@ void tr_runner_init(TrRunner* runner) {
     tr_current = runner;
     tr_current->report = (TrReport){0};
     tr_current->current_test = NULL;
-}
-
-void tr_skip_at(const char* file, int line, const char* reason) {
-    printf("\n  %s%s. %s:%d%s\n", set_yellow(), reason, file, line, reset_color());
 }
 
 void tr_fail_at(const char* file, int line, const char* fmt, ...) {
@@ -72,15 +68,17 @@ int tr_report_status(const TrReport* report) {
 
 void tr_report_print(const TrReport* report, const char* suiteName) {
     printf("%s Total: %u, ", suiteName, report->total);
-    printf("%sPasadas%s: %u", set_green(), reset_color(),report->passed);
+    printf("%sPasadas%s: %u", set_green(), reset_color(), report->passed);
     if (report->failed != 0) {
         printf(", %sFalladas%s: %u", set_red(), reset_color(), report->failed);
     }
     if (report->errored != 0) {
-        printf(", %sErrores de prueba%s: %u", set_red(), reset_color(), report->errored);
+        printf(", %sErrores de prueba%s: %u", set_red(), reset_color(),
+               report->errored);
     }
     if (report->skipped != 0) {
-        printf(", %sSaltadas%s: %u.", set_yellow(), reset_color(), report->skipped);
+        printf(", %sSaltadas%s: %u.", set_yellow(), reset_color(),
+               report->skipped);
     }
     printf("\n");
 }
@@ -106,24 +104,43 @@ void tr_count_result(TrReport* report, TrResult result) {
     }
 }
 
-static bool is_name_valid(char* destination, const char* prefix,
-                          const char* name, size_t cap, const char* format) {
-    unsigned j = snprintf(destination, cap, format, prefix, name);
-    return (j < cap);
+static TrNameValidity is_name_valid(char* destination, const char* prefix,
+                                    const char* name, size_t cap,
+                                    const char* format) {
+    if (prefix == NULL) return VOID_PREFIX;
+    if (name == NULL) return VOID_NAME;
+    TrNameValidity result;
+    int j = snprintf(destination, cap, format, prefix, name);
+    if (j < 0) {
+        result = COPY_ERROR;
+    } else if ((size_t)j < cap) {
+        result = NAME_OK;
+    } else {
+        result = NAME_TOO_LONG;
+    }
+    return result;
 }
 
 static void filter_single_test(const TrTest* test, char* prefix,
-        const char* filter, bool* valid_name, bool* passed_filter) {
-    char* full_name = malloc(strlen(prefix) + strlen(test->name) + 2);
-    if (full_name != NULL) {
-        strcpy(full_name, prefix);
-        strcat(full_name, test->name);
-        *valid_name = true;
-    } else {
+                               const char* filter, bool* valid_name,
+                               bool* passed_filter) {
+    if (test->name == NULL) {
         *valid_name = false;
+        *passed_filter = false;
+        fprintf(stderr, "Testaros. Falta nombre de prueba en %s\n", prefix);
+    } else {
+        char* full_name = malloc(strlen(prefix) + strlen(test->name) + 2);
+        if (full_name != NULL) {
+            strcpy(full_name, prefix);
+            strcat(full_name, test->name);
+            *valid_name = true;
+        } else {
+            *valid_name = false;
+        }
+        *passed_filter = (*valid_name &&
+                          (filter == NULL || strstr(full_name, filter) != NULL));
+        free(full_name);
     }
-    *passed_filter = (*valid_name && (filter == NULL || strstr(full_name, filter) != NULL));
-    free(full_name);
 }
 
 static void tr_run_test(TrRunner* runner, const TrTest* test, char* prefix,
@@ -137,30 +154,39 @@ static void tr_run_test(TrRunner* runner, const TrTest* test, char* prefix,
     if (passed_filter) {
         TrResult result;
 
-        tr_current = runner;
-        runner->current_test = test->name;
+        if (test->options & TR_TEST_OPTION_SKIP) {
+            result = TR_SKIP;
+            printf("Ejecutando... %s%s  %sSALTADA%s\n", prefix, test->name,
+                   set_yellow(), reset_color());
+        } else {
+            tr_current = runner;
+            runner->current_test = test->name;
 
-        if (test->setup) test->setup();
+            if (test->setup) test->setup();
 
-        printf("Ejecutando... %s%s", prefix, test->name);
-        result = test->test(); /* en Fase 3: if (setjmp(...) == 0) result =
-                                  test(); */
-        if (result == TR_OK) printf("   %sOK%s\n", set_green(), reset_color());
+            printf("Ejecutando... %s%s", prefix, test->name);
+            result = test->test(); /* en Fase 3: if (setjmp(...) == 0) result =
+                                      test(); */
+            if (result == TR_OK)
+                printf("   %sOK%s\n", set_green(), reset_color());
+
+            if (test->teardown)
+                test->teardown(); /* debe ejecutarse pase o falle */
+        }
 
         tr_count_result(&runner->report, result);
-
-        if (test->teardown) test->teardown(); /* debe ejecutarse pase o falle */
 
         tr_current = NULL;
     }
 }
 
-static bool display_test(const TrTest* test, char* prefix,
-                         const char* filter) {
+static bool display_test(const TrTest* test, char* prefix, const char* filter) {
     bool valid_name, passed_filter;
     filter_single_test(test, prefix, filter, &valid_name, &passed_filter);
     if (!valid_name) return false;
-    if (passed_filter) printf("%s%s\n", prefix, test->name);
+    if (passed_filter) {
+        printf("%s%s%s\n", prefix, test->name, test->options & TR_TEST_OPTION_SKIP ? "[skipped]" : "");
+    }
 
     return true;
 }
@@ -173,23 +199,43 @@ void reportDiff(TrReport* earlyReport, TrReport* lateReport) {
     earlyReport->passed = lateReport->passed - earlyReport->passed;
 }
 
-static bool run_suite(TrRunner* runner, const TrSuite* suite, char* prefix,
-                      const char* filter) {
+static bool handle_name_errors(TrNameValidity valid, const char* prefix, const char* name) {
+    if (valid == NAME_TOO_LONG) {
+        fprintf(stderr, "Testaros. Nombre muy largo: %s%s/\n", prefix,
+                name);
+        return false;
+    } else if (valid == VOID_NAME) {
+        fprintf(stderr, "Testaros. Nombre vacío\n");
+        return false;
+    } else if (valid == VOID_PREFIX) {
+        fprintf(stderr, "Testaros. Prefijo vacío\n");
+        return false;
+    } else if (valid == COPY_ERROR) {
+        fprintf(stderr, "Testaros. No se copió el nombre\n");
+        return false;
+    }
+    return true;
+}
+
+static bool run_suite(TrRunner* runner, const TrSuite* suite,
+                      const char* prefix, const char* filter) {
     char compound_prefix[MAX_NAME_LENGTH];
     TrReport suiteReport = runner->report;
     int result = true;
-    bool valid =
-        is_name_valid(compound_prefix, prefix, suite->prefix, MAX_NAME_LENGTH, "%s%s/");
-    if (!valid) {
-        fprintf(stderr, "Testaros. nombre muy largo: %s%s/\n", prefix, suite->prefix);
-        return false;
-    }
+    TrNameValidity valid = is_name_valid(compound_prefix, prefix, suite->prefix,
+                                         MAX_NAME_LENGTH, "%s%s/");
+    bool name_ok = handle_name_errors(valid, prefix, suite->prefix);
+    if (!name_ok) return false;
     unsigned iterations = suite->iterations == 0 ? 1 : suite->iterations;
+    bool execute_skipped = true;
     for (unsigned i = 0; i < iterations; ++i) {
         for (const TrTest* some_test = suite->tests;
              some_test != NULL && some_test->test != NULL; ++some_test) {
-            tr_run_test(runner, some_test, compound_prefix, filter);
+            if (execute_skipped ||
+                (some_test->options & TR_TEST_OPTION_SKIP) == 0)
+                tr_run_test(runner, some_test, compound_prefix, filter);
         }
+        execute_skipped = false;
     }
     reportDiff(&suiteReport, &(runner->report));
     if (suiteReport.total != 0) {
@@ -205,16 +251,16 @@ static bool run_suite(TrRunner* runner, const TrSuite* suite, char* prefix,
 static bool list_names(const TrSuite* suite, const char* prefix,
                        const char* filter) {
     char compound_prefix[MAX_NAME_LENGTH];
-    bool valid =
-        is_name_valid(compound_prefix, prefix, suite->prefix, MAX_NAME_LENGTH, "%s%s/");
     bool result = true;
-    if (!valid) {
-        fprintf(stderr, "Testaros. nombre muy largo: %s%s/\n", prefix, suite->prefix);
-        return false;
-    }
+    TrNameValidity valid = is_name_valid(compound_prefix, prefix, suite->prefix,
+                                         MAX_NAME_LENGTH, "%s%s/");
+    bool name_ok = handle_name_errors(valid, prefix, suite->prefix);
+    if (!name_ok) return false;
     for (const TrTest* test_arrangement = suite->tests;
-         test_arrangement != NULL && test_arrangement->test != NULL; ++test_arrangement) {
-        result = result && display_test(test_arrangement, compound_prefix, filter);
+         test_arrangement != NULL && test_arrangement->test != NULL;
+         ++test_arrangement) {
+        result =
+            result && display_test(test_arrangement, compound_prefix, filter);
     }
     for (const TrSuite* const* child = suite->suites;
          child != NULL && *child != NULL; ++child) {

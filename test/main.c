@@ -16,15 +16,14 @@ static TrResult test_suma_fails(void) {
 }
 
 static TrResult test_suma_skip(void) {
-    SKIP_TEST();
     return TR_OK;
 }
 
 static const TrTest tests[] = {
-    {"suma-pass", test_suma_pass, NULL, NULL},
-    {"suma-fails", test_suma_fails, NULL, NULL},
-    {"suma-skips", test_suma_skip, NULL, NULL},
-    {NULL, NULL, NULL, NULL}
+    {"suma-pass", test_suma_pass, NULL, NULL, 0},
+    {"suma-fails", test_suma_fails, NULL, NULL, 0},
+    {"suma-skips", test_suma_skip, NULL, NULL, TR_TEST_OPTION_SKIP},
+    {NULL, NULL, NULL, NULL, 0}
 };
 
 const TrSuite suma_suite = { "suma", tests, NULL, 1};
