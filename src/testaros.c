@@ -1,3 +1,8 @@
+#ifndef _POSIX_C_SOURCE
+#  define _POSIX_C_SOURCE 200809L
+#endif
+
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -16,7 +21,6 @@
 #include <stdio.h>
 #define TR_ISATTY_STDOUT() (_isatty(_fileno(stdout)) != 0)
 #else
-#include <unistd.h>
 #define TR_ISATTY_STDOUT() (isatty(STDOUT_FILENO) != 0)
 #endif
 
@@ -28,21 +32,24 @@ typedef enum {
     COPY_ERROR
 } TrNameValidity;
 
-static bool use_color(void) {
+static bool use_color(FILE* stream) {
     bool result = true;
-    if (getenv("NO_COLOR") != NULL || !TR_ISATTY_STDOUT()) {
-        result = false;
-    }
+    if (getenv("NO_COLOR") != NULL ) result = false;
+#if defined(_WIN32)
+    return _isatty(_fileno(stream)) != 0;
+#else
+    return isatty(fileno(stream)) != 0;
+#endif
     return result;
 }
 
-static inline char* set_red(void) { return use_color() ? "\033[1;31m" : ""; }
+static inline char* set_red(FILE* stream) { return use_color(stream) ? "\033[1;31m" : ""; }
 
-static inline char* set_yellow(void) { return use_color() ? "\033[1;33m" : ""; }
+static inline char* set_yellow(FILE* stream) { return use_color(stream) ? "\033[1;33m" : ""; }
 
-static inline char* set_green(void) { return use_color() ? "\033[1;32m" : ""; }
+static inline char* set_green(FILE* stream) { return use_color(stream) ? "\033[1;32m" : ""; }
 
-static inline char* reset_color(void) { return use_color() ? "\033[0m" : ""; }
+static inline char* reset_color(FILE* stream) { return use_color(stream) ? "\033[0m" : ""; }
 
 static TR_THREAD_LOCAL TrRunner* tr_current;
 // static TrReport tr_report = {0, 0, 0, 0, 0};
@@ -53,13 +60,15 @@ void tr_runner_init(TrRunner* runner) {
     tr_current->current_test = NULL;
 }
 
-void tr_fail_at(const char* file, int line, const char* fmt, ...) {
-    printf("\n  %sFallo en %s:%d%s. ", set_red(), file, line, reset_color());
+TR_NORETURN void tr_fail_at(const char* file, int line, const char* fmt, ...) {
+    fprintf(stderr, "\n  %sFallo en %s:%d%s. ", set_red(stderr), file, line,
+            reset_color(stderr));
     va_list ap;
     va_start(ap, fmt);
-    vprintf(fmt, ap);
+    vfprintf(stderr, fmt, ap);
     va_end(ap);
-    printf("\n");
+    // fputc('\n', stderr);
+    longjmp(tr_current->jump, 1);
 }
 
 int tr_report_status(const TrReport* report) {
@@ -68,16 +77,16 @@ int tr_report_status(const TrReport* report) {
 
 void tr_report_print(const TrReport* report, const char* suiteName) {
     printf("%s Total: %u, ", suiteName, report->total);
-    printf("%sPasadas%s: %u", set_green(), reset_color(), report->passed);
+    printf("%sPasadas%s: %u", set_green(stdout), reset_color(stdout), report->passed);
     if (report->failed != 0) {
-        printf(", %sFalladas%s: %u", set_red(), reset_color(), report->failed);
+        printf(", %sFalladas%s: %u", set_red(stdout), reset_color(stdout), report->failed);
     }
     if (report->errored != 0) {
-        printf(", %sErrores de prueba%s: %u", set_red(), reset_color(),
+        printf(", %sErrores de prueba%s: %u", set_red(stdout), reset_color(stdout),
                report->errored);
     }
     if (report->skipped != 0) {
-        printf(", %sSaltadas%s: %u.", set_yellow(), reset_color(),
+        printf(", %sSaltadas%s: %u.", set_yellow(stdout), reset_color(stdout),
                report->skipped);
     }
     printf("\n");
@@ -137,8 +146,8 @@ static void filter_single_test(const TrTest* test, char* prefix,
         } else {
             *valid_name = false;
         }
-        *passed_filter = (*valid_name &&
-                          (filter == NULL || strstr(full_name, filter) != NULL));
+        *passed_filter = (*valid_name && (filter == NULL ||
+                                          strstr(full_name, filter) != NULL));
         free(full_name);
     }
 }
@@ -157,18 +166,24 @@ static void tr_run_test(TrRunner* runner, const TrTest* test, char* prefix,
         if (test->options & TR_TEST_OPTION_SKIP) {
             result = TR_SKIP;
             printf("Ejecutando... %s%s  %sSALTADA%s\n", prefix, test->name,
-                   set_yellow(), reset_color());
+                   set_yellow(stdout), reset_color(stdout));
         } else {
             tr_current = runner;
+            runner->pending_result = TR_FAIL;
             runner->current_test = test->name;
 
             if (test->setup) test->setup();
 
             printf("Ejecutando... %s%s", prefix, test->name);
-            result = test->test(); /* en Fase 3: if (setjmp(...) == 0) result =
-                                      test(); */
+            fflush(stdout);
+            if (setjmp(runner->jump) == 0) {
+                result = test->test(); /* retorno normal: TR_OK, TR_ERROR */
+            } else {
+                result = runner->pending_result; /* TR_FAIL */
+            }
             if (result == TR_OK)
-                printf("   %sOK%s\n", set_green(), reset_color());
+                printf("   %sOK%s", set_green(stdout), reset_color(stdout));
+            fputc('\n', stdout);
 
             if (test->teardown)
                 test->teardown(); /* debe ejecutarse pase o falle */
@@ -185,7 +200,8 @@ static bool display_test(const TrTest* test, char* prefix, const char* filter) {
     filter_single_test(test, prefix, filter, &valid_name, &passed_filter);
     if (!valid_name) return false;
     if (passed_filter) {
-        printf("%s%s%s\n", prefix, test->name, test->options & TR_TEST_OPTION_SKIP ? "[skipped]" : "");
+        printf("%s%s%s\n", prefix, test->name,
+               test->options & TR_TEST_OPTION_SKIP ? "[skipped]" : "");
     }
 
     return true;
@@ -199,10 +215,10 @@ void reportDiff(TrReport* earlyReport, TrReport* lateReport) {
     earlyReport->passed = lateReport->passed - earlyReport->passed;
 }
 
-static bool handle_name_errors(TrNameValidity valid, const char* prefix, const char* name) {
+static bool handle_name_errors(TrNameValidity valid, const char* prefix,
+                               const char* name) {
     if (valid == NAME_TOO_LONG) {
-        fprintf(stderr, "Testaros. Nombre muy largo: %s%s/\n", prefix,
-                name);
+        fprintf(stderr, "Testaros. Nombre muy largo: %s%s/\n", prefix, name);
         return false;
     } else if (valid == VOID_NAME) {
         fprintf(stderr, "Testaros. Nombre vacío\n");

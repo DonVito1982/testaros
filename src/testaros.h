@@ -9,6 +9,7 @@
 #endif
 
 #include <stdbool.h>
+#include <setjmp.h>
 
 typedef enum { TR_OK = 0, TR_FAIL, TR_SKIP, TR_ERROR } TrResult;
 
@@ -30,7 +31,8 @@ typedef enum {
 
 typedef struct {
     TrReport report;
-    // TrResult pending_result;
+    jmp_buf     jump;
+    TrResult pending_result;
     const char* current_test;
 } TrRunner;
 
@@ -63,7 +65,6 @@ TR_PRINTF(3, 4) void tr_fail_at(const char* file, int line, const char* fmt, ...
         if (!(expression)) {                                                \
             tr_fail_at(__FILE__, __LINE__, "se esperaba que %s fuese true", \
                        #expression);                                        \
-            return TR_FAIL;                                                 \
         }                                                                   \
     } while (0)
 
@@ -72,7 +73,6 @@ TR_PRINTF(3, 4) void tr_fail_at(const char* file, int line, const char* fmt, ...
         if (expression) {                                                    \
             tr_fail_at(__FILE__, __LINE__, "se esperaba que %s fuese false", \
                        #expression);                                         \
-            return TR_FAIL;                                                  \
         }                                                                    \
     } while (0)
 
@@ -83,7 +83,6 @@ TR_PRINTF(3, 4) void tr_fail_at(const char* file, int line, const char* fmt, ...
         if (exp <= act) {                                                   \
             tr_fail_at(__FILE__, __LINE__, "Se esperaba que %f > %f", \
                        exp, act);                                           \
-            return TR_FAIL;                                                 \
         }                                                                   \
     } while (0)
 
@@ -94,7 +93,15 @@ TR_PRINTF(3, 4) void tr_fail_at(const char* file, int line, const char* fmt, ...
         if (exp != act) {                                                   \
             tr_fail_at(__FILE__, __LINE__, "Se esperaba %d y se obtuvo %d", \
                        exp, act);                                           \
-            return TR_FAIL;                                                 \
+        }                                                                   \
+    } while (0)
+
+#define ASSERT_EQ_INT_MSG(tr_expected, tr_actual, fmt, ...)                 \
+    do {                                                                    \
+        int exp = (tr_expected);                                            \
+        int act = (tr_actual);                                              \
+        if (exp != act) {                                                   \
+            tr_fail_at(__FILE__, __LINE__, fmt, __VA_ARGS__);               \
         }                                                                   \
     } while (0)
 
